@@ -59,11 +59,19 @@ def test_unanswered_fields_and_completion(workspace):
 def test_independent_reviewers_revisions_and_adjudication(workspace):
     client, sid, settings = workspace
     doc = Assessment().model_dump()
+    empty_csv = csv.DictReader(io.StringIO(client.get("/api/export.csv").text))
+    expected_columns = ["review_id", "slide_id", "doctor", "status", "revision", "schema_version",
+                        "overall_annotation", "overall_confidence", "main_pattern", "overall_extent"]
+    expected_columns += [f"{p}_{field}" for p in doc["patterns"] for field in ("presence", "severity", "confidence")]
+    expected_columns += [f"{f}_{field}" for f in doc["findings"] for field in ("presence", "grade")]
+    assert empty_csv.fieldnames == expected_columns + ["has_regions"]
+    assert len(empty_csv.fieldnames) == 47 and list(empty_csv) == []
     doc["patterns"]["myopathic"]["presence"] = "present"
     doc["patterns"]["inflammatory"]["presence"] = "present"
     doc["patterns"]["inflammatory"]["certainty"] = "low"
     assert save(client, sid, doc).json()["revision"] == 1
     doc["comments"] = "Second observation"
+    doc["regions"] = [{"id": "area", "label": "Evidence note", "x": 1, "y": 2, "width": 3, "height": 4}]
     assert save(client, sid, doc, 1).json()["revision"] == 2
     assert save(client, sid, Assessment().model_dump(), reviewer="Doctor B").json()["revision"] == 1
     assert save(client, sid, Assessment().model_dump(), kind="adjudicated").json()["revision"] == 1
@@ -76,6 +84,29 @@ def test_independent_reviewers_revisions_and_adjudication(workspace):
     assert len(exported["revisions"]) == 4
     assert exported["definitions"]["version"] == "4.3"
     assert exported["revisions"][0]["slide_fingerprint"]["size"] > 0
+    by_id = {r["review_id"]: r for r in exported["revisions"]}
+    assert len(by_id) == 4
+    download = client.get("/api/export.csv")
+    assert download.headers["Content-Disposition"] == 'attachment; filename="myogentic-reviews.csv"'
+    assert "Evidence note" not in download.text and "Second observation" not in download.text
+    csv_rows = list(csv.DictReader(io.StringIO(download.text)))
+    assert [(r["doctor"], r["revision"], r["has_regions"]) for r in csv_rows] == [
+        ("Doctor A", "2", "TRUE"), ("Doctor B", "1", "FALSE")]
+    for row in csv_rows:
+        record = by_id[row["review_id"]]
+        assert (record["reviewer"], record["slide_id"], record["revision"], record["kind"]) == (
+            row["doctor"], sid, int(row["revision"]), "individual")
+    row_a = csv_rows[0]
+    assert by_id[row_a["review_id"]]["assessment"]["regions"] == doc["regions"]
+    assert (row_a["inflammatory_presence"], row_a["inflammatory_confidence"]) == ("present", "low")
+
+    doc["regions"] = []
+    assert save(client, sid, doc, 2).json()["revision"] == 3
+    updated = list(csv.DictReader(io.StringIO(client.get("/api/export.csv").text)))
+    assert updated[0]["review_id"] != row_a["review_id"] and updated[0]["has_regions"] == "FALSE"
+    assert updated[1] == csv_rows[1]
+    later_archive = client.get("/api/export.json").json()["revisions"]
+    assert by_id.keys() < {r["review_id"] for r in later_archive}
 
 
 def test_stale_tab_cannot_overwrite(workspace):
@@ -118,7 +149,7 @@ def test_brush_redraw_and_legacy_rectangle_roundtrip(workspace):
     assert [r['assessment'] for r in client.get(endpoint(sid, 'history')).json()] == [edited, current, old]
     assert client.get('/api/export.json').json()['revisions'][-1]['assessment']['regions'] == edited['regions']
     row = next(csv.DictReader(io.StringIO(client.get('/api/export.csv').text)))
-    assert json.loads(row['regions_json']) == edited['regions']
+    assert row['has_regions'] == 'TRUE' and 'regions_json' not in row
     assert save(client, sid, {**old, 'regions': [brush]}, 3).status_code == 422
 
 
@@ -155,7 +186,7 @@ def test_revise_compound_region_with_fill_and_erase(workspace):
     assert [r['assessment'] for r in client.get(endpoint(sid, 'history')).json()] == [finished, current, old]
     assert client.get('/api/export.json').json()['revisions'][-1]['assessment'] == finished
     row = next(csv.DictReader(io.StringIO(client.get('/api/export.csv').text)))
-    assert json.loads(row['regions_json']) == [filled]
+    assert row['has_regions'] == 'TRUE' and 'regions_json' not in row
     assert save(client, sid, {**finished, 'schema_version': '4.2'}, 3).status_code == 422
 
 
@@ -275,9 +306,10 @@ def test_local_request_guard_and_csv_preserves_unknowns(workspace):
     assert client.get("/api/health", headers={"Host": "untrusted.example"}).status_code == 400
     doc = Assessment().model_dump()
     doc["comments"] = '=HYPERLINK("https://example.invalid")'
-    assert save(client, sid, doc).status_code == 200
-    assert "unassessed" in client.get("/api/export.csv").text
-    assert "'=HYPERLINK" in client.get("/api/export.csv").text
+    assert save(client, sid, doc, reviewer="@Doctor").status_code == 200
+    row = next(csv.DictReader(io.StringIO(client.get("/api/export.csv").text)))
+    assert row["overall_annotation"] == "unassessed" and row["doctor"] == "'@Doctor"
+    assert "comments" not in row
     assert client.get("/api/export.json").json()["revisions"][0]["assessment"]["comments"].startswith('=HYPERLINK')
 
 
@@ -339,7 +371,7 @@ def test_blinded_payloads_and_exports_hide_original_identity(workspace):
     assert set(exported['revisions'][0]['slide_fingerprint']) == {'size', 'modified_ns'}
     summary = client.get('/api/export.csv').text
     row = next(csv.DictReader(io.StringIO(summary)))
-    assert row['slide_name'] == slides[0]['name'] and row['slide_id'] == sid
+    assert row['slide_id'] == sid
     assert 'source' not in row and 'relative_path' not in row
     for response in (str(slides), str(config), str(exported), summary):
         assert 'sample.tif' not in response
@@ -521,8 +553,9 @@ def test_separate_findings_and_grades_round_trip_and_export(workspace):
     exported = client.get('/api/export.json').json()
     assert exported['revisions'][0]['assessment'] == doc
     row = next(csv.DictReader(io.StringIO(client.get('/api/export.csv').text)))
-    assert json.loads(row['findings_json']) == doc['findings']
-    assert json.loads(row['finding_grades_json']) == doc['finding_grades']
+    for finding, presence in doc['findings'].items():
+        assert row[f'{finding}_presence'] == presence
+        assert row[f'{finding}_grade'] == doc['finding_grades'][finding]
     groups = {f['label']: [t['id'] for t in f['types']] for f in exported['definitions']['findings'] if 'types' in f}
     assert groups == {'Nuclear alterations': ['internal_nuclei_noncentered', 'centered_nuclei'],
                       'Inflammatory cells': ['perimysial', 'endomysial', 'perivascular'],
@@ -566,7 +599,7 @@ def test_v2_nuclear_grades_and_nested_v1_snapshot_survive_new_revision(workspace
         v2['finding_grades'][id] = grade
     assert save(client, sid, v2).status_code == 200
     row = next(csv.DictReader(io.StringIO(client.get('/api/export.csv').text)))
-    assert json.loads(row['finding_types_json']) is None
+    assert row['centered_nuclei_grade'] == 'grade_3' and row['perimysial_presence'] == 'not_in_schema'
     snapshot = {k: v2[k] for k in ('schema_version', 'findings', 'finding_grades', 'legacy_findings')}
     current = AssessmentV3(legacy_findings=snapshot).model_dump()
     current['findings']['internal_nuclei'] = 'present'
@@ -576,7 +609,9 @@ def test_v2_nuclear_grades_and_nested_v1_snapshot_survive_new_revision(workspace
     history = client.get(endpoint(sid, 'history')).json()
     assert [item['assessment'] for item in history] == [current, v2]
     row = next(csv.DictReader(io.StringIO(client.get('/api/export.csv').text)))
-    assert json.loads(row['legacy_findings_json']) == snapshot
+    assert row['centered_nuclei_presence'] == 'present' and row['centered_nuclei_grade'] == 'not_in_schema'
+    assert row['endomysial_presence'] == 'unassessed'
+    assert client.get('/api/export.json').json()['revisions'][-1]['assessment']['legacy_findings'] == snapshot
 
     # A v4 review retains the v3 group grades and selections as historical data.
     current['finding_grades']['internal_nuclei'] = 'grade_2'
@@ -589,8 +624,8 @@ def test_v2_nuclear_grades_and_nested_v1_snapshot_survive_new_revision(workspace
     assert save(client, sid, current, 4).status_code == 409
     assert [r['assessment'] for r in client.get(endpoint(sid, 'history')).json()] == [revised, current, history[0]['assessment'], v2]
     row = next(csv.DictReader(io.StringIO(client.get('/api/export.csv').text)))
-    assert json.loads(row['legacy_findings_json']) == v3_snapshot
-    assert json.loads(row['finding_grades_json'])['centered_nuclei'] == 'grade_3'
+    assert client.get('/api/export.json').json()['revisions'][-1]['assessment']['legacy_findings'] == v3_snapshot
+    assert row['centered_nuclei_grade'] == 'grade_3'
 
 
 @pytest.mark.parametrize('bad_grade', ['low', 'high', 'mild', 'grade_0', 'grade_4', 2])
@@ -634,6 +669,10 @@ def test_earlier_combined_findings_remain_in_history_and_migration_snapshot(work
     legacy = old_record.model_dump()
     client.app.state.store.save(sid, 'Doctor A', 'individual', 0, old_record)
     assert client.get(endpoint(sid)).json()['assessment'] == legacy
+    row = next(csv.DictReader(io.StringIO(client.get('/api/export.csv').text)))
+    assert row['main_pattern'] == 'unassessed'
+    assert row['necrosis_presence'] == 'not_in_schema' and row['regeneration_grade'] == 'not_in_schema'
+    assert row['fiber_size_variation_presence'] == 'unassessed' and row['fiber_size_variation_grade'] == 'not_in_schema'
     # An old browser cannot bypass the new completion requirement on a new save.
     assert save(client, sid, legacy, 1).status_code == 422
     updated = Assessment(legacy_findings={'schema_version': version, 'findings': legacy['findings']}).model_dump()

@@ -89,7 +89,7 @@ Version **2.0** makes **Main pattern** mandatory for completion, including saves
 
 In version **4.1**, **Nuclear alterations** groups **Internal nuclei** (off-center) and **Central nuclei**. **Inflammatory cells** groups **Perimysial**, **Endomysial**, and **Perivascular**. **Atrophy** groups **Rounded**, **Angular**, and **Perifascicular**. Each type has its own presence and optional grade. Choose **Present** or **Uncertain** on its row to enable **Grade 1 · Mild**, **Grade 2 · Moderate**, or **Grade 3 · Severe**. Changing one row affects only that type. Marking it absent sets its grade to **Not applicable**.
 
-The current vocabulary is in `schemas/annotations-v4.3.json`. A group's `types` lists its children. Each child ID is a separate key in `findings` and `finding_grades`, including in the JSON and CSV exports. For example, `internal_nuclei_noncentered` and `centered_nuclei` can have different grades on the same slide. Version 3 exports retain their original `finding_types` lists and shared grades.
+The current vocabulary is in `schemas/annotations-v4.3.json`. A group's `types` lists its children. Each child ID is a separate key in the JSON assessment's `findings` and `finding_grades` and has its own presence and grade columns in the CSV. For example, `internal_nuclei_noncentered` and `centered_nuclei` can have different grades on the same slide. The JSON archive retains version 3's original `finding_types` lists and shared grades.
 
 Opening an older review leaves its saved revision intact. Atrophy assessments from v2 onward keep their original type IDs, presence, and grades. The earlier v1 grouped-atrophy observation is retained in the historical snapshot. On edit, v2 nuclear presence and grades carry directly into the corresponding type rows. For v3, a selected type takes its parent's recorded presence or uncertainty. Unselected types stay unassessed, and the reviewer assigns each type's grade. **Earlier finding annotations** shows the original broad observations, shared grades, and selections with their original labels. The snapshot also travels with recovered drafts and exports.
 
@@ -113,10 +113,12 @@ Two tabs editing the same record cannot silently overwrite each other: the stale
 
 The **Export** menu provides:
 
-- **JSON:** hashed slide IDs, all reviewers' individual/adjudicated records, all revisions, evidence coordinates, and annotation definitions. Original filenames, source IDs/labels, paths, and pixels are not included. File size and modification time remain as revision provenance hints.
-- **CSV:** hashed slide IDs and the latest assessment per slide/reviewer/record type; structured pattern, finding, and region data remain JSON columns. Potential spreadsheet formulas in free text are escaped with a leading apostrophe; JSON retains the original text.
+- **Latest individual reviews · CSV** downloads `myogentic-reviews.csv`. Each row is one doctor's latest saved individual review of one slide, including in-progress reviews. The 47 columns cover review and slide IDs, doctor, status, revision, vocabulary version, overall annotation and confidence, main pattern, extent, presence/severity/confidence for each pattern, and presence/grade for each visible finding. The final column, `has_regions`, is `TRUE` if that revision contains a region and `FALSE` otherwise. Doctor names that could be interpreted as spreadsheet formulas are escaped with a leading apostrophe.
+- **Full annotation archive · JSON** downloads `myogentic-annotations.json`. It includes individual and adjudicated reviews, all saved revisions, comments, regions, and vocabulary definitions. Match a CSV row's `review_id` to an entry in the JSON `revisions` array, then read its `assessment.regions`. The ID identifies that exact saved revision across exports and backups. If more edits are saved between downloads, a JSON archive exported after the CSV will still contain its revisions.
 
-Browser exports retain reviewer details and annotation text, but omit original filename and source mappings. Store them alongside the project data. Import/merge of independently annotated workstations is not yet implemented.
+The CSV preserves `unassessed`, `absent`, `uncertain`, and `not_assessable`. A finding or grade unavailable in the saved vocabulary is marked `not_in_schema`. For version 3 grouped findings, selected subtypes carry the group's presence, unselected subtypes are unassessed, and subtype grades are `not_in_schema`. The earlier main-pattern value `none` (unspecified) exports as `unassessed`. The JSON retains the original values and group grades.
+
+Both downloads use hashed slide IDs and omit original filenames and source mappings. Store them alongside the project data. Import/merge of independently annotated workstations is not yet implemented.
 
 ## Backup and move between computers
 

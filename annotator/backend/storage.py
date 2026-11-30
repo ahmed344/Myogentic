@@ -16,6 +16,13 @@ def slide_name(slide_id: str) -> str:
     return f"SL-{slide_id.upper()}"
 
 
+def review_id(record) -> str:
+    # Use persisted fields so a backup or a later export produces the same ID.
+    key = [record[k] for k in ("slide_id", "reviewer", "kind", "revision", "saved_at")]
+    digest = hashlib.sha256(json.dumps(key, separators=(",", ":")).encode()).hexdigest()
+    return f"R-{digest}"
+
+
 class Conflict(Exception):
     pass
 
@@ -190,6 +197,24 @@ class Store:
                 WHERE slide_id=? AND reviewer=? AND kind=? ORDER BY revision DESC""", (slide_id, reviewer, kind)).fetchall()
         return [{"revision": r["revision"], "saved_at": r["saved_at"], "assessment": json.loads(r["document"])} for r in rows]
 
+    def latest_individual_reviews(self):
+        with self.connect() as db:
+            rows = db.execute("""
+                WITH latest AS (
+                    SELECT slide_id, reviewer, MAX(revision) AS revision
+                    FROM revisions WHERE kind = 'individual' GROUP BY slide_id, reviewer
+                )
+                SELECT r.slide_id, r.reviewer, r.kind, r.revision, r.saved_at,
+                       json_array_length(r.document, '$.regions') > 0 AS has_regions,
+                       json_remove(r.document, '$.regions', '$.legacy_findings', '$.comments') AS document
+                FROM latest JOIN revisions r USING (slide_id, reviewer, revision)
+                WHERE r.kind = 'individual' ORDER BY r.slide_id, r.reviewer
+            """)
+            for record in rows:
+                yield {"slide_id": record["slide_id"], "doctor": record["reviewer"], "revision": record["revision"],
+                       "review_id": review_id(record), "has_regions": bool(record["has_regions"]),
+                       "assessment": json.loads(record["document"])}
+
     def export(self):
         with self.connect() as db:
             # One read transaction gives a consistent snapshot during autosaves/rescans.
@@ -206,6 +231,7 @@ class Store:
         data["slides"] = [{"id": s["id"], "name": slide_name(s["id"]), "available": s["available"]}
                           for s in data["slides"]]
         for revision in data["revisions"]:
+            revision["review_id"] = review_id(revision)
             # Preserve acquisition-file version hints without disclosing its
             # filename or source. SQLite backups retain the full provenance.
             revision["slide_fingerprint"] = {k: revision["slide_fingerprint"][k]

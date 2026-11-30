@@ -1,5 +1,3 @@
-import csv
-import io
 import json
 import logging
 from hashlib import sha256
@@ -14,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .config import ROOT, Settings, load_settings
+from .exports import wide_reviews_csv
 from .models import DEFINITIONS, DEFINITION_VERSIONS, Kind, SaveRequest
 from .slides import SlidePool, jpeg
 from .tiff import TiffSlide
@@ -183,26 +182,8 @@ def create_app(settings: Settings | None = None):
 
     @app.get("/api/export.csv")
     def export_csv():
-        data = store.blinded_export()
-        names = {s["id"]: s for s in data["slides"]}
-        latest = {(r["slide_id"], r["reviewer"], r["kind"]): r for r in data["revisions"]}
-        output = io.StringIO()
-        columns = ["slide_id", "slide_name", "reviewer", "kind", "revision", "saved_at", "schema_version",
-                   "status", "overall", "extent", "certainty", "dominant", "comments", "patterns_json", "findings_json", "finding_grades_json", "legacy_findings_json", "regions_json", "finding_types_json"]
-        writer = csv.DictWriter(output, fieldnames=columns)
-        writer.writeheader()
-        def safe_cell(value):
-            # Keep exported comments/names from executing as spreadsheet formulas.
-            return "'" + value if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@", "\t", "\r")) else value
-        for r in latest.values():
-            doc = r["assessment"]
-            row = {k: r[k] for k in ("slide_id", "reviewer", "kind", "revision", "saved_at")}
-            row["slide_name"] = names[r["slide_id"]]["name"]
-            row.update({k: doc[k] for k in ("schema_version", "status", "overall", "extent", "certainty", "dominant", "comments")})
-            row.update({f"{k}_json": json.dumps(doc[k]) for k in ("patterns", "findings", "regions")})
-            row.update({f"{k}_json": json.dumps(doc.get(k)) for k in ("finding_grades", "legacy_findings", "finding_types")})
-            writer.writerow({k: safe_cell(v) for k, v in row.items()})
-        return Response(output.getvalue(), media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="myogentic-summary.csv"'})
+        return Response(wide_reviews_csv(store.latest_individual_reviews()), media_type="text/csv",
+                        headers={"Content-Disposition": 'attachment; filename="myogentic-reviews.csv"'})
 
     static = ROOT / "frontend/dist"
     if static.exists():

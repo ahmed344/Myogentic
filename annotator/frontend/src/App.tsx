@@ -37,6 +37,7 @@ export default function App() {
   const [thumbnailVersions, setThumbnailVersions] = useState<Record<string, number>>({})
   const [showHelp, setShowHelp] = useState(false)
   const workspace = useRef<WorkspaceHandle>(null)
+  const exportMenu = useRef<HTMLDetailsElement>(null)
   const folderSlides = slidesInFolder(slides, dataFolders, folderKey)
   const activeSlide = preferredSlide(folderSlides, preferredId)
   const selected = activeSlide?.id ?? ''
@@ -141,12 +142,18 @@ export default function App() {
     return () => window.removeEventListener('keydown', keyboard)
   })
   function onSaved(saved: Saved) { setSlides(current => current.map(slide => slide.id === selected ? { ...slide, revision: saved.revision, saved_at: saved.saved_at, status: saved.assessment.status } : slide)) }
-  async function exportFile(format: string) {
+  async function exportFile(format: 'csv' | 'json') {
     await guarded(async () => {
       const response = await fetch(`/api/export.${format}`)
       if (!response.ok) throw new Error('Export failed. Please try again.')
       const url = URL.createObjectURL(await response.blob()), link = document.createElement('a')
-      link.href = url; link.download = `myogentic-${format === 'json' ? 'annotations' : 'summary'}.${format}`; link.click()
+      link.href = url
+      link.download = format === 'csv' ? 'myogentic-reviews.csv' : 'myogentic-annotations.json'
+      link.click()
+      if (exportMenu.current) {
+        exportMenu.current.open = false
+        exportMenu.current.querySelector('summary')?.focus()
+      }
       setTimeout(() => URL.revokeObjectURL(url), 1000)
     })
   }
@@ -154,7 +161,16 @@ export default function App() {
   return <div className="app-shell">
     <header className="app-header"><div className="brand"><img className="brand-mark" src="/muscle-hero.svg" alt="" width="64" height="64" /><div><strong>MYOGENTIC</strong><span>Morphology workspace</span></div></div><div className="header-divider" /><span className="workspace-label">Annotator <span className="prototype-tag">PROTOTYPE</span></span>
       <div className="header-actions"><span className="local-badge"><i /> Local workspace</span><button className="theme-toggle" onClick={() => setTheme(value => value === 'dark' ? 'light' : 'dark')} aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`} title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}><span aria-hidden="true">{theme === 'dark' ? '☀' : '☾'}</span><span>{theme === 'dark' ? 'Light' : 'Dark'}</span></button><button onClick={() => setShowHelp(true)} className="quiet-button" title="Keyboard shortcuts">Shortcuts</button>
-        <details className="dropdown"><summary>Export ↓</summary><div className="dropdown-menu"><button onClick={() => void exportFile('json')}>Annotation archive · JSON<small>Hashed slide IDs, all revisions &amp; definitions</small></button><button onClick={() => void exportFile('csv')}>Latest annotations · CSV<small>Hashed slide IDs with the latest reviews</small></button></div></details>
+        <details className="dropdown" ref={exportMenu}><summary>Export ↓</summary>
+          <div className="dropdown-menu">
+            <button disabled={busy} onClick={() => void exportFile('csv')}>Latest individual reviews · CSV
+              <small>One row per doctor and slide, with findings, grades, and a region flag.</small>
+            </button>
+            <button disabled={busy} onClick={() => void exportFile('json')}>Full annotation archive · JSON
+              <small>All revisions, consensus reviews, and drawn regions. Match CSV rows by review_id.</small>
+            </button>
+          </div>
+        </details>
         <button className="reviewer-button" onClick={() => { setReviewerInput(reviewer); setShowReviewer(true) }}><span className="avatar">{reviewer ? reviewer.split(' ').map(p => p[0]).join('').slice(0, 2).toUpperCase() : '?'}</span>{reviewer || 'Choose reviewer'}</button>
       </div>
     </header>
