@@ -447,6 +447,78 @@ button,select {
   align-items:center;
 }
 
+.library-view {
+  margin:0 20px 12px;
+}
+
+.view-options {
+  display:flex;
+  gap:3px;
+  border:1px solid var(--line);
+  background:var(--background);
+  border-radius:6px;
+  padding:3px;
+}
+
+.view-options button {
+  flex:1;
+  padding:6px 4px;
+  font-size:11px;
+  border-color:transparent;
+  background:transparent;
+  color:var(--muted);
+}
+
+.view-options button[aria-pressed="true"] {
+  opacity:1;
+  cursor:default;
+  color:var(--ink);
+  border-color:var(--line);
+  background:var(--inset);
+}
+
+.folder-filter {
+  display:grid;
+  gap:4px;
+  margin-top:10px;
+  color:var(--secondary);
+  font-size:11px;
+}
+
+.folder-filter select {
+  text-overflow:ellipsis;
+  padding:7px;
+}
+
+.file-directory {
+  overflow:hidden;
+  white-space:nowrap;
+  text-overflow:ellipsis;
+  color:var(--muted);
+  font-size:11px;
+}
+
+.original-name {
+  display:flex;
+  align-items:baseline;
+  flex-wrap:wrap;
+  gap:2px 8px;
+  margin-top:3px;
+  font-size:11px;
+}
+.original-name button {
+  padding:4px 8px;
+  border:1px solid currentColor;
+  border-radius:0;
+  color:var(--accent);
+  background:transparent;
+  font-size:inherit;
+}
+.original-name span {
+  overflow-wrap:anywhere;
+  user-select:all;
+}
+
 .search-box>span {
   position:absolute;
   left:10px;
@@ -611,7 +683,7 @@ button,select {
 }
 
 .slide-heading {
-  height:87px;
+  min-height:87px;
   flex-shrink:0;
   padding:0 23px;
   display:flex;
@@ -1522,6 +1594,10 @@ kbd {
   .search-box {
     margin:0 15px;
   }
+  .library-view {
+    margin-left:15px;
+    margin-right:15px;
+  }
   .library-filters {
     padding-left:15px;
     padding-right:15px;
@@ -1655,18 +1731,36 @@ kbd {
   }
   .slide-sidebar {
     width:100%;
-    height:245px;
+    height:auto;
     border-right:0;
     border-bottom:1px solid var(--line);
   }
   .library-heading {
     padding:12px 15px 8px;
+    justify-content:flex-start;
   }
   .library-heading .eyebrow {
     display:none;
   }
   .progress-card {
     display:none;
+  }
+  .library-view {
+    display:flex;
+    flex-wrap:wrap;
+    gap:6px 10px;
+    align-items:center;
+    margin-bottom:0;
+  }
+  .folder-filter {
+    display:flex;
+    align-items:center;
+    flex:1;
+    min-width:160px;
+    margin:0;
+  }
+  .folder-filter select {
+    flex:1;
   }
   .search-box {
     position:absolute;
@@ -1690,7 +1784,8 @@ kbd {
     gap:6px;
     padding:0 12px 5px;
     overflow-x:auto;
-    flex-shrink:0;
+    flex:none;
+    height:102px;
   }
   .slide-card {
     width:155px;
@@ -1701,7 +1796,7 @@ kbd {
     padding:7px 15px;
   }
   .slide-heading {
-    height:72px;
+    min-height:72px;
     padding:0 15px;
   }
   .slide-heading .eyebrow {

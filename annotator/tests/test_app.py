@@ -324,7 +324,7 @@ def test_current_confidence_requires_a_slider_value(workspace):
     assert save(client, sid, doc, 3).status_code == 422
 
 
-def test_browser_payloads_and_exports_hide_original_identity(workspace):
+def test_blinded_payloads_and_exports_hide_original_identity(workspace):
     client, sid, settings = workspace
     assert save(client, sid, Assessment().model_dump()).status_code == 200
     slides = client.get('/api/slides?reviewer=Doctor A').json()
@@ -349,6 +349,87 @@ def test_browser_payloads_and_exports_hide_original_identity(workspace):
     original = Store(settings).export()
     assert original['slides'][0]['name'] == 'sample.tif'
     assert original['revisions'][0]['slide_fingerprint']['relative_path'] == 'sample.tif'
+
+
+def test_data_folders_preserve_nested_paths_offline_sources_and_existing_ids(tmp_path):
+    root = tmp_path / "raw"
+    nested = root / "site" / "batch"
+    nested.mkdir(parents=True)
+    (nested / "section 01.tif").touch()
+    (root / "section 01.tif").touch()
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    root_source = Source("raw", "Raw slides", root)
+    settings = Settings(tmp_path / "reviews.db", (root_source, Source("empty", "Empty drive", empty)))
+    with TestClient(create_app(settings)) as client:
+        folders = client.get("/api/data-folders").json()
+        assert [(s["label"], s["path"], s["online"]) for s in folders] == [
+            ("Raw slides", str(root), True), ("Empty drive", str(empty), True)]
+        assert folders[1]["files"] == []
+        files = folders[0]["files"]
+        assert {f["folder"] for f in files} == {"", "site/batch"}
+        assert "section 01.tif" not in json.dumps(folders)
+        assert {f["id"] for f in files} == {s["id"] for s in client.get("/api/slides?reviewer=A").json()}
+        for f in files:
+            assert client.get(f"/api/slides/{f['id']}/original-name").json() == {"name": "section 01.tif"}
+        assert client.get("/api/slides/unknown/original-name").status_code == 404
+        root.rename(tmp_path / "unmounted")
+        client.post("/api/rescan", headers=HEADERS).raise_for_status()
+        offline = client.get("/api/data-folders").json()[0]
+        assert offline == {**folders[0], "online": False}
+
+    with TestClient(create_app(Settings(settings.database, ()))) as client:
+        historical = client.get("/api/data-folders").json()
+        assert historical == [{"id": "raw", "label": "raw", "path": None, "online": False, "files": files}]
+
+
+def test_relink_known_folder_serves_old_hash_and_keeps_one_review_record(tmp_path):
+    from scripts.relink_folder import relink_folder
+
+    root = tmp_path / "slides"
+    old = root / "old"
+    old.mkdir(parents=True)
+    Image.new("RGB", (100, 80), "pink").save(old / "example.tif")
+    settings = Settings(tmp_path / "reviews.db", (Source("local", "Slides", root),))
+    with TestClient(create_app(settings)) as client:
+        store = client.app.state.store
+        previous = store.list_slides("A", "individual")[0]["id"]
+        old.rename(root / "renamed")
+        store.scan()
+        current = next(s["id"] for s in store.list_slides("A", "individual") if s["available"])
+        assert relink_folder(store, "local", "old", "renamed") == 1
+        assert relink_folder(store, "local", "old", "renamed") == 1
+        store.scan()
+        listed = store.list_slides("Doctor A", "individual")
+        assert len(listed) == 1 and listed[0]["id"] == current and listed[0]["aliases"] == [previous]
+        assert client.get(f"/api/slides/{previous}/info").json()["width"] == 100
+        assert client.get(f"/api/slides/{previous}/dzi_files/7/0_0.jpeg").status_code == 200
+        assert client.get(f"/api/slides/{previous}/original-name").json() == {"name": "example.tif"}
+        doc = Assessment(comments="Recovered draft").model_dump()
+        assert save(client, previous, doc).status_code == 200
+        assert save(client, current, doc).status_code == 409
+        assert client.get(endpoint(current)).json()["assessment"] == doc
+        assert client.get(endpoint(previous, "history")).json()[0]["revision"] == 1
+        archive = client.get("/api/export.json").json()
+        assert len(archive["slides"]) == 1 and archive["revisions"][0]["slide_id"] == current
+
+
+def test_relink_refuses_to_hide_existing_reviews(tmp_path):
+    from scripts.relink_folder import relink_folder
+
+    root = tmp_path / "slides"
+    old = root / "old"
+    old.mkdir(parents=True)
+    (old / "section.tif").touch()
+    store = Store(Settings(tmp_path / "reviews.db", (Source("local", "Slides", root),)))
+    store.scan()
+    reviewed = store.list_slides("A", "individual")[0]["id"]
+    store.save(reviewed, "A", "individual", 0, Assessment())
+    old.rename(root / "renamed")
+    with pytest.raises(ValueError, match="saved reviews"):
+        relink_folder(store, "local", "old", "renamed")
+    assert len(store.list_slides("A", "individual")) == 2
+    assert store.assessment(reviewed, "A", "individual")["revision"] == 1
 
 
 def test_scan_and_native_reader_errors_do_not_expose_names(workspace, monkeypatch):

@@ -13,8 +13,6 @@ EXTENSIONS = {".ndpi", ".svs", ".tif", ".tiff", ".scn", ".mrxs", ".bif", ".vms",
 
 
 def slide_name(slide_id: str) -> str:
-    # Reuse the full existing hash so annotations, drafts and bookmarks keep
-    # their identities. Original names stay in the local database only.
     return f"SL-{slide_id.upper()}"
 
 
@@ -41,6 +39,14 @@ class Store:
                     saved_at TEXT NOT NULL, document TEXT NOT NULL, slide_fingerprint TEXT NOT NULL,
                     PRIMARY KEY(slide_id, reviewer, kind, revision)
                 );
+                CREATE TABLE IF NOT EXISTS slide_aliases (
+                    alias_id TEXT PRIMARY KEY REFERENCES slides(id),
+                    slide_id TEXT NOT NULL REFERENCES slides(id),
+                    CHECK (alias_id != slide_id)
+                );
+                CREATE INDEX IF NOT EXISTS aliases_by_slide ON slide_aliases(slide_id);
+                CREATE VIEW IF NOT EXISTS library_slides AS
+                    SELECT * FROM slides WHERE id NOT IN (SELECT alias_id FROM slide_aliases);
                 PRAGMA user_version=1;
             """)
 
@@ -81,12 +87,36 @@ class Store:
                 db.executemany("""INSERT INTO slides VALUES (?,?,?,?,?,?,1)
                     ON CONFLICT(id) DO UPDATE SET size=excluded.size,
                     modified_ns=excluded.modified_ns, available=1""", found)
+                # If both original and replacement exist again they are distinct entries.
+                db.execute("DELETE FROM slide_aliases WHERE alias_id IN (SELECT id FROM slides WHERE available=1)")
         return {"indexed": len(found), "warnings": warnings}
 
     def slide(self, slide_id):
         with self.connect() as db:
-            row = db.execute("SELECT * FROM slides WHERE id=?", (slide_id,)).fetchone()
+            row = db.execute("SELECT * FROM slides WHERE id=?", (self.canonical_id(db, slide_id),)).fetchone()
         return dict(row) if row else None
+
+    @staticmethod
+    def canonical_id(db, slide_id):
+        row = db.execute("SELECT slide_id FROM slide_aliases WHERE alias_id=?", (slide_id,)).fetchone()
+        return row["slide_id"] if row else slide_id
+
+    def data_folders(self):
+        sources = {
+            source.id: {"id": source.id, "label": source.label, "path": str(source.path),
+                        "online": source.path.is_dir(), "files": []}
+            for source in self.settings.sources
+        }
+        with self.connect() as db:
+            for row in db.execute("SELECT id, source, relative_path FROM library_slides"):
+                source_id = row["source"]
+                if source_id not in sources:
+                    # Previously configured drives can still have saved reviews.
+                    sources[source_id] = {"id": source_id, "label": source_id, "path": None,
+                                          "online": False, "files": []}
+                folder = row["relative_path"].rpartition("/")[0]
+                sources[source_id]["files"].append({"id": row["id"], "folder": folder})
+        return list(sources.values())
 
     def path(self, slide_id):
         slide = self.slide(slide_id)
@@ -105,6 +135,7 @@ class Store:
 
     def assessment(self, slide_id, reviewer, kind):
         with self.connect() as db:
+            slide_id = self.canonical_id(db, slide_id)
             row = db.execute("""SELECT * FROM revisions WHERE slide_id=? AND reviewer=? AND kind=?
                 ORDER BY revision DESC LIMIT 1""", (slide_id, reviewer, kind)).fetchone()
         if row:
@@ -115,6 +146,7 @@ class Store:
         saved_at = datetime.now(timezone.utc).isoformat()
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            slide_id = self.canonical_id(db, slide_id)
             latest = db.execute("""SELECT revision, json_extract(document, '$.schema_version') AS schema_version
                 FROM revisions WHERE slide_id=? AND reviewer=? AND kind=? ORDER BY revision DESC LIMIT 1""",
                 (slide_id, reviewer, kind)).fetchone()
@@ -130,7 +162,9 @@ class Store:
 
     def list_slides(self, reviewer, kind):
         with self.connect() as db:
-            rows = db.execute("""SELECT s.id, s.available, r.document, r.revision, r.saved_at FROM slides s
+            rows = db.execute("""SELECT s.id, s.available, r.document, r.revision, r.saved_at,
+                (SELECT group_concat(alias_id) FROM slide_aliases WHERE slide_id=s.id) AS aliases
+                FROM library_slides s
                 LEFT JOIN revisions r ON r.slide_id=s.id AND r.reviewer=? AND r.kind=?
                 AND r.revision=(SELECT MAX(r2.revision) FROM revisions r2 WHERE
                     r2.slide_id=s.id AND r2.reviewer=r.reviewer AND r2.kind=r.kind)""", (reviewer, kind)).fetchall()
@@ -138,6 +172,9 @@ class Store:
         for row in rows:
             slide = dict(row)
             doc = slide.pop("document")
+            aliases = slide.pop("aliases")
+            if aliases:
+                slide["aliases"] = aliases.split(",")
             slide["name"] = slide_name(slide["id"])
             slide["status"] = json.loads(doc)["status"] if doc else "unassessed"
             result.append(slide)
@@ -148,6 +185,7 @@ class Store:
 
     def history(self, slide_id, reviewer, kind):
         with self.connect() as db:
+            slide_id = self.canonical_id(db, slide_id)
             rows = db.execute("""SELECT revision, saved_at, document FROM revisions
                 WHERE slide_id=? AND reviewer=? AND kind=? ORDER BY revision DESC""", (slide_id, reviewer, kind)).fetchall()
         return [{"revision": r["revision"], "saved_at": r["saved_at"], "assessment": json.loads(r["document"])} for r in rows]
@@ -156,7 +194,7 @@ class Store:
         with self.connect() as db:
             # One read transaction gives a consistent snapshot during autosaves/rescans.
             db.execute("BEGIN")
-            slides = [dict(r) for r in db.execute("SELECT * FROM slides ORDER BY id")]
+            slides = [dict(r) for r in db.execute("SELECT * FROM library_slides ORDER BY id")]
             revisions = [dict(r) for r in db.execute("SELECT * FROM revisions ORDER BY slide_id,reviewer,kind,revision")]
         for r in revisions:
             r["assessment"] = json.loads(r.pop("document"))

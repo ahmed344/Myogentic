@@ -39,9 +39,13 @@ To customize:
 cp config.example.toml config.toml
 ```
 
-Edit the source paths and restart. The **Refresh slide library** button indexes files added or drives reconnected during a session. Source folders are configured on disk and are not shown in the reviewer interface. `MYOGENTIC_CONFIG=/absolute/path/config.toml ./start.sh` selects another configuration. Relative database paths are interpreted from this directory.
+Edit the source paths and restart. The **Refresh slide library** button indexes files added or drives reconnected during a session. `MYOGENTIC_CONFIG=/absolute/path/config.toml ./start.sh` selects another configuration. Relative database paths are interpreted from this directory.
+
+Choose **Data folders** to filter the slide library by drive or subfolder. Selecting a folder includes its subfolders. Slide labels, tooltips, and search use hashed IDs in both views. **Reveal original name** under the selected slide ID displays its filename. **Hide original name** closes it. Opening another slide, switching reviewers, or reloading closes it automatically.
 
 Slide IDs combine a stable source ID with a relative path. When moving a disk to another computer, preserve source IDs and the folder structure; only change the source's absolute path. Renaming files or changing source IDs creates different identities. Copies under different sources are indexed separately; there is no automatic deduplication. Disconnected slides remain in the index with their saved annotations.
+
+After a known folder rename within a source, back up the database, then run `.venv/bin/python scripts/relink_folder.py SOURCE_ID OLD_SUBFOLDER NEW_SUBFOLDER` from the annotator directory. The command checks each old entry against the exact replacement path, size, and modification time. It links the old hashes to their current slides in one transaction. If a match fails or an old ID has saved reviews, it stops before adding any links. The library shows one entry per linked pair and accepts either hash in search.
 
 OpenSlide handles NDPI and supported pyramidal whole-slide formats. Ordinary single-page, 8-bit RGB/RGBA TIFFs that OpenSlide cannot open use the bundled libvips reader, including the large stripped TIFFs in the Copenhagen folder. The reader streams a small overview (at most 2,048 pixels per side) and reads finer image regions on demand. Originals remain unchanged and no full-size converted copies are created. All evidence coordinates remain in the original image's pixel frame. A real 27,673 × 32,733 TIFF and a 53,760 × 59,904 NDPI were verified.
 
@@ -87,9 +91,9 @@ Assessments preserve absent, uncertain, cannot assess, and not yet assessed sepa
 
 ## Blinded slide identity and review order
 
-Reviewers see `SL-` followed by the full 24-character hexadecimal slide ID. This reuses the existing SHA-256-derived identity, so saved reviews, revision history, browser drafts, and resume links remain attached to the same slides. Original files are not renamed. The local SQLite database retains the original filename/source mapping for backup and analysis.
+By default, reviewers see `SL-` followed by the full 24-character hexadecimal slide ID. This reuses the existing SHA-256-derived identity, so saved reviews, revision history, browser drafts, and resume links remain attached to the same slides. Original files are not renamed. The local SQLite database retains the original filename/source mapping for backup and analysis.
 
-The library, heading, tooltips, search, browser APIs, scan warnings, and browser exports omit the original filenames and source folders. Search matches only hashed slide IDs. Native reader errors are sanitized before reaching the browser. The TIFF preview placeholder does not advertise its file type. This blinds the displayed file identity; it does not redact annotation comments or identifying information embedded in image pixels. Local database/configuration access still exposes the original mapping; reviewer profiles are not security accounts.
+The browser requests folders when a reviewer opens **Data folders**. It fetches a single filename when the reviewer selects **Reveal original name**. JSON and CSV exports use hashed IDs in both views. Native reader errors are sanitized before reaching the browser. Annotation comments and image pixels can contain identifying information. Any local reviewer can use the reveal control.
 
 A separate deterministic hash orders the slides independently of their source, patient-like filename, reviewer, and annotation status. The sequence stays consistent on reload, rescan, and restart; newly indexed slides fit into it without reordering existing slides. Previous/next, keyboard navigation, and Complete & next use this mixed sequence. This removes filename/source sorting, but is not patient-aware stratification: occasional neighboring slides from the same site or patient can occur by chance.
 

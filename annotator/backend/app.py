@@ -98,6 +98,14 @@ def create_app(settings: Settings | None = None):
     def slides(reviewer: Reviewer, kind: Kind = "individual"):
         return store.list_slides(reviewer.strip(), kind)
 
+    @app.get("/api/data-folders")
+    def data_folders():
+        return store.data_folders()
+
+    @app.get("/api/slides/{slide_id}/original-name")
+    def original_name(slide_id: str):
+        return {"name": require_slide(slide_id)["name"]}
+
     @app.get("/api/slides/{slide_id}/info")
     def slide_info(slide_id: str):
         with pool.open(store.path(slide_id)) as (slide, _, _):

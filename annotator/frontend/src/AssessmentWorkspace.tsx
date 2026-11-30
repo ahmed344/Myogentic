@@ -52,7 +52,7 @@ function FindingControls({ item, document, grades, grouped, update }: FindingCon
 }
 
 export const AssessmentWorkspace = forwardRef<WorkspaceHandle, Props>(function AssessmentWorkspace({ slide, reviewer, kind, definitions, definitionVersions, onSaved, onNext, onViewed }, ref) {
-  const editor = useAssessment(slide.id, reviewer, kind, onSaved)
+  const editor = useAssessment(slide.id, reviewer, kind, onSaved, slide.aliases)
   const [focus, setFocus] = useState<Region | null>(null)
   const [history, setHistory] = useState<Saved[] | null>(null)
   const [historyError, setHistoryError] = useState('')

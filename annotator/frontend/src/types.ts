@@ -44,7 +44,7 @@ type AssessmentV4 = Omit<CurrentAssessment, 'schema_version'> & { schema_version
 export type Assessment = LegacyAssessment | AssessmentV2 | AssessmentV3 | AssessmentV4 | CurrentAssessment
 export type Saved = { revision: number; saved_at: string | null; assessment: Assessment }
 export type Slide = {
-  id: string; name: string; available: number
+  id: string; name: string; available: number; aliases?: string[]
   status: 'unassessed' | 'in_progress' | 'complete'; revision: number | null; saved_at: string | null
 }
 export type DefinitionOption = { id: string; label: string; help?: string }
