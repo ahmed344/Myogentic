@@ -55,6 +55,14 @@ Unviewed ordinary TIFFs initially show a neutral slide thumbnail placeholder. Op
 
 Zooming prioritizes tiles at the requested resolution, schedules up to three tiles per frame, and limits concurrent downloads to six. The viewer retains up to 400 decoded tiles per drawer for nearby zoom levels. The backend reads separate regions concurrently and keeps a shared, 64 MiB cache of finished JPEG tiles in memory, in addition to OpenSlide's 128 MiB decoded cache. Duplicate requests share one render; TIFF reads still obey the global two-stream limit and build each overview only once. Browser tile responses use private caching with revalidation, so unchanged tiles can be reused while changed or disconnected source files are still detected. Assessments remain uncached. The first read of a new area, especially a large non-pyramidal TIFF on an HDD, still depends on disk speed; revisiting recently viewed areas avoids that work. Restart the backend and reload the browser after rebuilding to apply viewer changes.
 
+## Performance on smaller workstations
+
+Four CPU cores and 8 GB of system RAM are a reasonable starting point for a reviewer workstation. This estimate comes from a 27 November 2026 test on a Linux workstation using headless Chrome at 1366 × 768 with software rendering. Chrome and the server shared the CPU and memory limits below. The test opened the median-sized and largest slide of each format from a 1,035-slide library on a SATA hard drive. It used separate review databases on an SSD and retained the operating system's disk cache between runs.
+
+With two cores and a 2 GiB limit, the two pyramidal NDPI slides opened to the first tile in 1.4 and 4.6 seconds. Combined browser and server process memory peaked at 701 and 804 MiB respectively, measured as proportional set size. Drawing used 1.4–1.7 cores on average. Each NDPI review saved three brush regions and a note in about 0.72 seconds after the final edit, including the 0.7-second autosave delay.
+
+Large TIFFs without a resolution pyramid were slower. Under the same limits, the 3.8 GiB TIFF took 16 seconds to show its first tile, and tiles were still loading 90 seconds after the first zoom. With four cores and a 4 GiB limit, all four reviews saved successfully. The slowest zoom on that TIFF took 12.5 seconds. With a 1 GiB limit and swap disabled, the median NDPI review saved, but Linux terminated the benchmark processes while zooming into the largest TIFF.
+
 ## Review workflow
 
 1. Choose your reviewer name/ID; spelling and case identify the reviewer.
