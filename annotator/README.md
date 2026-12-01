@@ -29,6 +29,16 @@ Setup uses `uv sync --locked` to populate `.venv/` and `npm ci` to populate `fro
 
 `uv.lock` and `frontend/package-lock.json` are tracked. Environments, caches, downloaded tooling, slide data, local configuration, and the database are excluded from Git. The Node runtime is only needed to build/develop the frontend, not for everyday use of the built app.
 
+## Prepare a portable Windows HDD
+
+After running setup, build a release from the annotator directory. Choose a new staging directory. The packager downloads and checks the Windows x64 runtime and dependencies at build time.
+
+```bash
+.venv/bin/python scripts/build_windows.py /tmp/Myogentic-Windows --cache .cache/windows
+```
+
+Copy `Start Myogentic.exe`, `Annotator/`, and `Read me.txt` from staging into the folder that contains `Data/` on the external drive. A doctor can double-click the launcher on a 64-bit Intel/AMD Windows PC. It opens the local browser, reads slides from `Data/` using the existing `hdd-raw` source ID, and saves reviews to `Reviews/annotations.sqlite3`. On the first launch it initializes an empty review database if needed. Subsequent launches resume the existing reviews. To update the program, quit it and replace the three application items.
+
 ## Slide folders
 
 Defaults are the SSD and HDD raw directories in `config.example.toml`. Slide files are opened read-only, indexed by filename, and tiled on demand. Originals are never converted or modified. The file index found 1,035 candidate files across the configured roots during development; this is a file count, not a count of unique patients or verified readable slides.

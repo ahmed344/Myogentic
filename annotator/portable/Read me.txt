@@ -1,0 +1,13 @@
+Myogentic for Windows 10 and 11 (64-bit Intel/AMD PCs)
+
+1. Connect the drive and double-click Start Myogentic.exe in the Myogentic folder.
+   Keep the Myogentic window open during your review. If the browser does not
+   open automatically, enter http://127.0.0.1:18765 in your browser.
+2. Enter your own reviewer name or ID. Use the same spelling on each visit.
+   Your saved reviews travel with the drive in Reviews/annotations.sqlite3.
+3. Before unplugging, wait for "All changes saved" in the browser. Close the
+   browser tab, press Enter in the Myogentic window, and wait for it to close.
+   Then eject the drive using Windows.
+
+To back up saved work, quit Myogentic and copy the entire Reviews folder to
+another drive. Keep the Data folder and its slides in their existing layout.
