@@ -1,15 +1,45 @@
+import csv
 import hashlib
 import json
 import sqlite3
+from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from threading import Lock
 
-from .config import Settings
+from .config import Settings, Source
 from .models import Assessment, LegacyAssessment
 
 EXTENSIONS = {".ndpi", ".svs", ".tif", ".tiff", ".scn", ".mrxs", ".bif", ".vms", ".vmu", ".svslide"}
+
+
+def gtex_slide_paths(manifest: Path) -> set[Path]:
+    """Read the primary DICOM entry points from a MyoPath slides.csv."""
+    paths = set()
+    with manifest.open(encoding="utf-8-sig", newline="") as stream:
+        rows = csv.DictReader(stream)
+        if not {"specimen", "series", "relative_path"}.issubset(rows.fieldnames or ()):
+            return paths
+        for row in rows:
+            specimen = row["specimen"] or ""
+            relative = PurePosixPath(row["relative_path"] or "")
+            # Only the named primary in its specimen directory is reviewable.
+            if (specimen.startswith("GTEX-") and "\\" not in specimen
+                    and relative.parts == (specimen, f"{specimen}.dcm")):
+                paths.add(manifest.parent / specimen / relative.name)
+    return paths
+
+
+def slide_candidates(source: Source, warnings: list[str]) -> Iterator[Path]:
+    for path in source.path.rglob("*"):
+        if path.suffix.lower() in EXTENSIONS:
+            yield path
+        elif path.name == "slides.csv" and path.is_file() and path.resolve().is_relative_to(source.path):
+            try:
+                yield from gtex_slide_paths(path)
+            except (OSError, UnicodeError, csv.Error):
+                warnings.append(f"{source.label}: slide manifest could not be read")
 
 
 def slide_name(slide_id: str) -> str:
@@ -77,8 +107,8 @@ class Store:
                     warnings.append(f"{source.label}: folder unavailable")
                     continue
                 try:
-                    for path in source.path.rglob("*"):
-                        if path.suffix.lower() not in EXTENSIONS or not path.is_file():
+                    for path in slide_candidates(source, warnings):
+                        if not path.is_file():
                             continue
                         # Do not allow symlinks to expose files outside configured roots.
                         if not path.resolve().is_relative_to(source.path):
@@ -121,8 +151,11 @@ class Store:
                     # Previously configured drives can still have saved reviews.
                     sources[source_id] = {"id": source_id, "label": source_id, "path": None,
                                           "online": False, "files": []}
-                folder = row["relative_path"].rpartition("/")[0]
-                sources[source_id]["files"].append({"id": row["id"], "folder": folder})
+                relative = PurePosixPath(row["relative_path"])
+                # Each GTEx specimen directory is one multi-file slide. Expose
+                # the dataset folder so the library keeps specimen names blinded.
+                folder = relative.parent.parent if relative.suffix.lower() == ".dcm" else relative.parent
+                sources[source_id]["files"].append({"id": row["id"], "folder": "/".join(folder.parts)})
         return list(sources.values())
 
     def path(self, slide_id):

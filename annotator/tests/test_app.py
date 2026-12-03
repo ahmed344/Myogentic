@@ -288,6 +288,37 @@ def test_source_path_move_preserves_slide_identity(workspace, tmp_path):
     assert store.assessment(sid, "Doctor A", "individual")["revision"] == 1
 
 
+def test_gtex_manifest_indexes_one_primary_per_specimen(workspace):
+    client, original_id, settings = workspace
+    root = settings.sources[0].path
+    dataset = root / "MyoPath"
+    dataset.mkdir()
+    rows = []
+    for specimen in ("GTEX-A-01", "GTEX-B-02"):
+        folder = dataset / specimen
+        folder.mkdir()
+        for name in (f"{specimen}.dcm", "resampled.dcm", "thumbnail.dcm"):
+            (folder / name).touch()
+        rows.append((specimen, specimen + "-series", f"{specimen}/{specimen}.dcm"))
+    # A primary-looking file absent from the manifest is not a new review.
+    unlisted = dataset / "GTEX-C-03"
+    unlisted.mkdir()
+    (unlisted / "GTEX-C-03.dcm").touch()
+    with (dataset / "slides.csv").open("w", newline="") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(("specimen", "series", "relative_path"))
+        writer.writerows([*rows, rows[0], (rows[0][0], rows[0][1], "../sample.tif"),
+                          (rows[1][0], rows[1][1], rows[1][0] + "/thumbnail.dcm")])
+    for _ in range(2):
+        assert client.post("/api/rescan", headers=HEADERS).json() == {"indexed": 3, "warnings": []}
+        files = client.get("/api/data-folders").json()[0]["files"]
+        gtex = {f["id"] for f in files if f["folder"] == "MyoPath"}
+        assert {f["id"] for f in files} == gtex | {original_id}
+        assert {client.get(f"/api/slides/{sid}/original-name").json()["name"] for sid in gtex} == {
+            "GTEX-A-01.dcm", "GTEX-B-02.dcm"}
+        assert all(client.get(endpoint(sid)).json()["revision"] == 0 for sid in gtex)
+
+
 def test_no_outside_files_and_changed_slide_rejected(workspace, tmp_path):
     client, sid, settings = workspace
     outside = tmp_path / "outside.tif"
